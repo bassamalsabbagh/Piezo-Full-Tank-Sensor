@@ -1,36 +1,90 @@
 # Piezo Full-Tank Sensor
 
-A full-tank sensor that never touches the water. A piezo disk glued to the pump casing picks up its vibration. When the tank is full, the pump's pressure controller switches the pump off, the vibration collapses, and one fixed RMS threshold catches it.
+**Vibration-based indirect pump-shutdown detection for water-tank full-status monitoring.**
+ME0348 Sensors & Signals, German Jordanian University (Aug 2026).
 
-**Team of two (with Nmair Rami Uais), ME0348 Sensors & Signals, German Jordanian University (Aug 2026). One fixed RMS threshold caught 4 of 4 pump shutdowns with no false alarms.**
+In the test system, an electronic pressure controller switches the water pump off when the tank is full and cut-off pressure builds. This project detects that shutdown from outside the pump. A 35 mm piezoelectric disk bonded to the pump casing senses its vibration. While the pump runs, the casing vibrates strongly. When the pump stops, the vibration drops to the background noise level. Nothing touches the water.
 
-![RMS of the three recordings against the same fixed threshold; each drops below it when the pump stops](images/repeatability.png)
+The full tank is detected **indirectly**: the system detects the pump shutdown, not the water level.
+
+**Result:** one fixed RMS threshold detected all 4 independent full-tank shutdowns. It gave no false alarm in a control run where the pump never stopped.
 
 ## How it works
 
-- **Sensor:** a 35 mm piezo disk bonded to the pump casing with structural adhesive.
-- **Circuit:** two 100 kΩ resistors bias the disk at 2.5 V (mid-supply), and an LM358 buffers that node into the Arduino's A0. Drawn in KiCad.
-- **Logging:** the Arduino streams `analogRead(A0)` over USB serial. MATLAB timestamps each reading as it arrives and saves 5-minute recordings.
-- **Processing (MATLAB):** remove invalid samples and duplicate timestamps, interpolate onto a uniform 500 Hz analysis grid, subtract the baseline, apply a 4th-order Butterworth band-pass (3–200 Hz on that grid, zero-phase), then take the RMS over 0.5 s windows every 0.1 s.
-- **Decision:** the threshold came from a separate calibration recording: the geometric mean of its running and stopped RMS, √(8.746 × 0.841) = 2.712 ADC RMS. The code uses that fixed value. A shutdown is declared when 3 RMS values in a row fall below it (the first 20 s of start-up are ignored).
+```mermaid
+flowchart LR
+  A[Pump vibration] --> B[35 mm piezo disk] --> C[LM358 bias / buffer] --> D[Arduino Uno<br>10-bit ADC]
+  D -- USB serial --> E[MATLAB<br>filter, RMS, threshold] --> F[Pump shutdown<br>= tank full]
+```
+
+1. The running pump (motor, impeller and water flow) makes the casing vibrate.
+2. The piezo disk on the casing turns that vibration into an electrical signal.
+3. The disk sits on a 2.5 V mid-supply bias node, and an LM358 buffers that node into the Arduino's A0 pin.
+4. The Arduino Uno reads A0 with its 10-bit ADC (about 4.89 mV per count) and sends each reading over USB serial at 115200 baud.
+5. MATLAB stores each reading with the time it arrived (`Time_s`).
+6. MATLAB filters the signal, computes its RMS and compares it with a fixed threshold. When the RMS stays below the threshold, the pump has stopped, so the tank is full.
+
+## Circuit
+
+| Part | Value | What it does |
+|---|---|---|
+| R2, R5 | 100 kΩ each | Divider that sets the mid-supply bias, V<sub>ref</sub> ≈ 2.5 V (about 2.49 V with R3's loading) |
+| R3 | 10 MΩ | Bleed resistor across the piezo disk that discharges built-up charge |
+| LM358 (U1A), R4, R1 | 1 MΩ, 100 kΩ | Buffers the bias node into A0 with about unity gain; both the + input and R1 go to V<sub>ref</sub> |
+
+The schematic was drawn in KiCad. The prototype has no input protection (no TVS or Schottky clamp) on the piezo.
+
+## Signal processing
+
+Following the report's Section 4.5, in the order [`processPiezoHostTimestamped.m`](matlab/processPiezoHostTimestamped.m) runs them:
+
+1. Remove invalid samples and duplicate timestamps.
+2. Interpolate onto a uniform 500 Hz analysis grid.
+3. Subtract the DC baseline: the median of the first 1.5 s.
+4. Band-pass filter: 4th-order Butterworth, 3–200 Hz, zero-phase (`filtfilt`).
+5. RMS over 0.5 s windows (250 samples), updated every 0.1 s.
+6. Declare a shutdown when 3 RMS values in a row are below **T = 2.712 ADC RMS**. The first 20 s of start-up are skipped.
+
+**The threshold** comes from the Calibration recording, which ran steadily at 8.746 ADC RMS and dropped to 0.841 after shutdown. T is the geometric mean of the two: √(8.746 × 0.841) = 2.712. It was then used unchanged on every other recording.
+
+## Experiments
+
+There are 6 recordings, each about 5 minutes long:
+
+- **Calibration** (1 full-tank shutdown) sets the threshold only, so it is not scored.
+- **Full-tank shutdown trials** (4: Validation, Main Final, Additional 1 and 2) run until the pressure controller cuts the pump off.
+- **Normal operation** (1) has the pump running the whole time, to check for false alarms.
+
+Each shutdown trial was labelled by watching the pressure controller cut off during the test.
 
 ## Results
 
-| Trial | Condition | Running RMS | Off RMS | Ratio | Result |
-|---|---|---:|---:|---:|---|
-| Validation | Full-tank shutdown | 9.557 | 0.955 | 10.0 : 1 | Detected |
-| Main final | Full-tank shutdown | 6.566 | 0.331 | 19.9 : 1 | Detected |
-| Additional 1 | Full-tank shutdown | 14.140 | 0.802 | 17.6 : 1 | Detected |
-| Additional 2 | Full-tank shutdown | 4.004 | n/a | n/a | Detected |
-| Normal operation | Pump never stops | 13.995 | – | – | No alarm |
+![RMS over time for the Calibration, Validation and Main Final recordings, with the fixed threshold. Each drops below it when the pump stops.](images/repeatability.png)
 
-RMS in ADC counts. 4 true positives, 1 true negative, no false alarms. The calibration recording set the threshold and is not scored. In Additional 2 the pump stopped too close to the end of the recording to measure the off level.
+<sub>RMS over time for the first three recordings against the fixed threshold (report Figure 8).</sub>
 
-## Limits
+| Recording | Condition | Detected shutdown (s) | Running RMS | Off RMS | Ratio | Result |
+|---|---|---:|---:|---:|---:|---|
+| Calibration | Full-tank shutdown | 281.665 | 8.470 | 0.841 | 10.07 | Sets the threshold, not scored |
+| Validation | Full-tank shutdown | 271.865 | 9.557 | 0.955 | 10.01 | True positive |
+| Main Final | Full-tank shutdown | 291.369 | 6.566 | 0.331 | 19.85 | True positive |
+| Additional 1 | Full-tank shutdown | 295.649 | 14.140 | 0.802 | 17.64 | True positive |
+| Additional 2 | Full-tank shutdown | 297.049 | 4.004 | N/A | N/A | True positive |
+| Normal operation | No shutdown | – | 13.995 | N/A | N/A | True negative |
 
-- The PC timestamped each reading when it arrived, so the exact ADC sample times are unknown. The 500 Hz grid is for processing only, so the report's FFT and PSD plots are qualitative, not measured frequencies.
-- It detects the pump stopping and infers a full tank from that. It does not measure the water level, and anything else that stops the pump would look the same.
-- Five trials with one no-shutdown control: a proof of concept.
+RMS values are in ADC counts. Over the 5 independent trials there were **4 true positives, 1 true negative, 0 false positives and 0 false negatives**. That is 4/4 shutdowns detected and no false alarm.
+
+- Additional 2 stopped too close to the end of its recording to measure the off level.
+- The Calibration running RMS in the table (8.470) uses the same pre-shutdown window as the other rows. The 8.746 behind the threshold comes from its steady-running stretch instead.
+
+## Limitations
+
+- **Indirect:** it measures pump vibration, not water level. A power cut or a dry-run cut-off would also look like a full tank.
+- **Timing:** MATLAB timestamped each reading when it arrived, not when the Arduino sampled it. The 500 Hz grid is only for processing, so the report's FFT and PSD plots are qualitative, not measured frequencies.
+- **No synchronised shutdown signal:** the controller's cut-off was observed but not recorded. Each shutdown was matched as an event, but the exact detection delay is unknown.
+- **Small dataset:** there was only one no-shutdown control, so the false-alarm result is preliminary.
+- **Mounting:** the disk isn't calibrated to m/s², and its signal depends on the adhesive bond. A weak bond lowers the signal and could cause a false shutdown.
+- **Offline:** `filtfilt` runs on recorded data. Live use would need causal filtering on the microcontroller.
 
 ## Files
 
@@ -38,10 +92,10 @@ The code is the report's appendix, unchanged.
 
 | File | What it does |
 |---|---|
-| [`arduino/piezo_logger/piezo_logger.ino`](arduino/piezo_logger/piezo_logger.ino) | Listing 1: reads A0 and prints each value over serial at 115200 baud |
-| [`matlab/logPiezoSerial.m`](matlab/logPiezoSerial.m) | Listing 2: logs the serial stream for 300 s, timestamps each value on the PC and saves it to Excel |
-| [`matlab/processPiezoHostTimestamped.m`](matlab/processPiezoHostTimestamped.m) | Listing 3: resampling, band-pass filter, RMS and the fixed-threshold detector |
-| [`matlab/data/`](matlab/data) | The calibration, validation and main recordings (`Time_s`, `ADC_Reading`) |
+| [`arduino/piezo_logger/piezo_logger.ino`](arduino/piezo_logger/piezo_logger.ino) | Appendix A, Listing 1: reads A0 and prints each value over serial at 115200 baud |
+| [`matlab/logPiezoSerial.m`](matlab/logPiezoSerial.m) | Appendix B, Listing 2: logs the serial stream for 300 s, timestamps each value on the PC and saves it to Excel |
+| [`matlab/processPiezoHostTimestamped.m`](matlab/processPiezoHostTimestamped.m) | Appendix B, Listing 3: the processing steps above and the shutdown detector |
+| [`matlab/data/`](matlab/data) | The Calibration, Validation and Main Final recordings: `Time_s` (arrival time, s) and `ADC_Reading` (0–1023) |
 
 ## Run it
 
