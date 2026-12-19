@@ -1,7 +1,8 @@
 # Piezo Full-Tank Sensor
 
 **Vibration-based indirect pump-shutdown detection for water-tank full-status monitoring.**
-ME0348 Sensors & Signals, German Jordanian University (Aug 2026).
+ME0348 Sensors & Signals, German Jordanian University (Aug 2026).  
+Built by Bassam AlSabbagh and Nmair Uais.
 
 In the test system, an electronic pressure controller switches the water pump off when the tank is full and cut-off pressure builds. This project detects that shutdown from outside the pump. A 35 mm piezoelectric disk bonded to the pump casing senses its vibration. While the pump runs, the casing vibrates strongly. When the pump stops, the vibration drops to the background noise level. Nothing touches the water.
 
@@ -108,3 +109,7 @@ plot(R.rmsTime, R.rms), yline(2.712, '--')
 ```
 
 To record, flash the Arduino sketch, set your port in `logPiezoSerial.m` (it uses COM7) and run it.
+
+## License
+
+All rights reserved. You may read this project here, but not use, copy, change or share it without written permission from both authors. See [LICENSE](LICENSE).
